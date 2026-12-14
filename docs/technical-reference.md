@@ -222,7 +222,7 @@ FileMCP intentionally treats the local workspace as a privileged boundary.
 
 ### Git safety
 
-When shell execution is disabled, Git runs in a restricted mode designed to prevent Git metadata or configuration from escaping the shared-directory boundary. Both implementations validate the requested worktree plus Git/common/object directories before each operation and also check:
+On macOS, the built-in Git tools always run in a restricted mode designed to prevent Git metadata or configuration from escaping the shared-directory boundary, whether or not shell execution is enabled. On Windows, this mode applies only while shell execution is disabled. Both implementations validate the requested worktree plus Git/common/object directories before each operation and also check:
 
 - `.git` redirect files, `commondir`, `config`, and `config.worktree` metadata;
 - alternate object-store metadata, including quoted/path escape cases;
@@ -235,7 +235,7 @@ Safe mode also suppresses execution-oriented Git behavior:
 - arbitrary Git transports and local-file transport; only HTTP, HTTPS, and SSH are allowed;
 - credential helpers are reset, askpass is disabled, and SSH runs with user SSH config/`ProxyCommand`/`ProxyJump` disabled. ssh-agent and default SSH identity files may still participate in an SSH push.
 
-Git operations and mutating MCP tools are serialized against each other so another MCP request cannot change repository metadata between a safety check and the corresponding Git operation. When shell execution is explicitly enabled, these Git safe-mode restrictions are relaxed and Git behaves more like the user's normal local environment. Only use that mode for trusted workspaces.
+Git operations and mutating MCP tools are serialized against each other so another MCP request cannot change repository metadata between a safety check and the corresponding Git operation. On macOS, enabling shell execution does not relax these restrictions for the `git_*` tools: repository hooks, filters, signing programs and credential helpers never run through them. Shell execution itself is not sandboxed, so `git` or any build command started through `run_command` or `start_command` still runs repository-controlled code with the user's permissions. Only enable shell execution for trusted workspaces. On Windows, enabling shell execution still relaxes Git safe mode.
 
 ### Process lifecycle
 
