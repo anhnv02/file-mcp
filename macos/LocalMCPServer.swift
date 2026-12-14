@@ -414,7 +414,7 @@ private final class LocalTools {
             ),
             tool(
                 name: "git_diff",
-                description: "Show uncommitted changes (working tree vs index). Repository paths are containment-checked; external diff/textconv are suppressed when command execution is disabled.",
+                description: "Show uncommitted changes (working tree vs index). Repository paths are containment-checked; external diff/textconv are always suppressed.",
                 properties: [
                     "repo_path": stringProperty("Repository path relative to the shared root."),
                     "paths": stringProperty("Optional path or whitespace-separated pathspecs. Quote pathspecs that contain spaces."),
@@ -424,7 +424,7 @@ private final class LocalTools {
             ),
             tool(
                 name: "git_add",
-                description: "Stage files for the next commit. When command execution is disabled, paths using Git content filters are refused.",
+                description: "Stage files for the next commit. Paths using Git content filters are refused.",
                 properties: [
                     "repo_path": stringProperty("Repository path relative to the shared root."),
                     "paths": [
@@ -438,7 +438,7 @@ private final class LocalTools {
             ),
             tool(
                 name: "git_commit",
-                description: "Create a commit from staged changes. Repository hooks and GPG signing are suppressed when command execution is disabled.",
+                description: "Create a commit from staged changes. Repository hooks and GPG signing are always suppressed.",
                 properties: [
                     "repo_path": stringProperty("Repository path relative to the shared root."),
                     "message": ["type": "string", "default": "update"],
@@ -448,7 +448,7 @@ private final class LocalTools {
             ),
             tool(
                 name: "git_push",
-                description: "Push the current branch to its upstream remote. In safe mode, repository hooks, signing, local file transport, and repository-local credential helpers are restricted.",
+                description: "Push the current branch to its upstream remote. Repository hooks, signing, local file transport, and repository-local credential helpers are always restricted.",
                 properties: ["repo_path": stringProperty("Repository path relative to the shared root.")],
                 required: [],
                 readOnly: false,
@@ -2042,7 +2042,7 @@ private final class LocalTools {
             try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
         }
         var arguments = ["init", "-b", "main"]
-        if !enableCommands { arguments.append("--template=") }
+        arguments.append("--template=")
         _ = try runGit(repo: repo, arguments: arguments)
         _ = try gitRepo(repoPath)
         return "Initialized Git repository: \(repoPath.isEmpty ? "." : repoPath)"
@@ -2175,7 +2175,6 @@ private final class LocalTools {
     }
 
     private func ensureNoRepositoryConfigIncludes(repo: URL) throws {
-        guard !enableCommands else { return }
         let localConfig = try runGit(
             repo: repo,
             arguments: ["config", "--local", "--no-includes", "--list"],
@@ -2186,7 +2185,7 @@ private final class LocalTools {
             let key = line.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).first?.lowercased() ?? ""
             if key == "include.path" || (key.hasPrefix("includeif.") && key.hasSuffix(".path")) {
                 throw MCPServerError.operationFailed(
-                    "Git repository config includes are not allowed while command execution is disabled"
+                    "Git repository config includes are not allowed: Git tools never execute repository-controlled configuration"
                 )
             }
         }
@@ -2222,7 +2221,7 @@ private final class LocalTools {
     private func gitStatus(repoPath: String) throws -> String {
         let repo = try gitRepo(repoPath)
         var arguments = ["status", "--short"]
-        if !enableCommands { arguments.append("--ignore-submodules=all") }
+        arguments.append("--ignore-submodules=all")
         let out = try runGit(repo: repo, arguments: arguments)
         return out.isEmpty ? "(working tree clean)" : out
     }
@@ -2233,10 +2232,7 @@ private final class LocalTools {
 
     private func gitDiff(repoPath: String, paths: String) throws -> String {
         let repo = try gitRepo(repoPath)
-        var args = ["diff"]
-        if !enableCommands {
-            args += ["--no-ext-diff", "--no-textconv", "--ignore-submodules=all"]
-        }
+        var args = ["diff", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all"]
         if !paths.isEmpty {
             args.append("--")
             args.append(contentsOf: try gitPathspecs(paths, repo: repo))
@@ -2260,7 +2256,7 @@ private final class LocalTools {
         if !gitUserName.isEmpty { args += ["-c", "user.name=\(gitUserName)"] }
         if !gitUserEmail.isEmpty { args += ["-c", "user.email=\(gitUserEmail)"] }
         args.append("commit")
-        if !enableCommands { args.append("--no-gpg-sign") }
+        args.append("--no-gpg-sign")
         args += ["-m", message]
         return try runGit(repo: gitRepo(repoPath), arguments: args)
     }
@@ -2268,10 +2264,7 @@ private final class LocalTools {
     private func gitPush(repoPath: String) throws -> String {
         let repo = try gitRepo(repoPath)
         try ensureSafeGitPushConfiguration(repo: repo)
-        var args = ["push"]
-        if !enableCommands {
-            args += ["--no-verify", "--no-signed", "--no-recurse-submodules", "--receive-pack=git-receive-pack"]
-        }
+        let args = ["push", "--no-verify", "--no-signed", "--no-recurse-submodules", "--receive-pack=git-receive-pack"]
         return try runGit(repo: repo, arguments: args)
     }
 
@@ -2286,12 +2279,10 @@ private final class LocalTools {
 
         var environment = sanitizedGitEnvironment()
         environment["GIT_TERMINAL_PROMPT"] = "0"
-        if !enableCommands {
-            environment["GIT_ASKPASS"] = "/usr/bin/false"
-            environment["SSH_ASKPASS"] = "/usr/bin/false"
-            environment["GIT_SSH_COMMAND"] = "/usr/bin/ssh -F /dev/null -o BatchMode=yes -o ProxyCommand=none -o ProxyJump=none"
-            environment["GIT_PAGER"] = "cat"
-        }
+        environment["GIT_ASKPASS"] = "/usr/bin/false"
+        environment["SSH_ASKPASS"] = "/usr/bin/false"
+        environment["GIT_SSH_COMMAND"] = "/usr/bin/ssh -F /dev/null -o BatchMode=yes -o ProxyCommand=none -o ProxyJump=none"
+        environment["GIT_PAGER"] = "cat"
         let result = try ProcessRunner.run(
             executable: "/usr/bin/git",
             arguments: ["-C", repo.path, "--no-pager"] + safeGitConfigurationArguments() + arguments,
@@ -2333,8 +2324,9 @@ private final class LocalTools {
         return environment
     }
 
+    /// Git tools always run in safe mode, independent of the shell-command permission: a repository
+    /// opened through FileMCP must never run its own hooks, filters or helpers when the AI calls a git_* tool.
     private func safeGitConfigurationArguments() -> [String] {
-        guard !enableCommands else { return [] }
         return [
             "-c", "core.hooksPath=/dev/null",
             "-c", "core.fsmonitor=false",
@@ -2352,7 +2344,6 @@ private final class LocalTools {
     }
 
     private func ensureGitAddDoesNotRunFilters(repo: URL, pathspecs: [String]) throws {
-        guard !enableCommands else { return }
         let listed = try runGit(
             repo: repo,
             arguments: ["ls-files", "--cached", "--others", "--exclude-standard", "-z", "--"] + pathspecs,
@@ -2382,7 +2373,7 @@ private final class LocalTools {
                 let value = fields[offset + 2]
                 if value != "unspecified" && value != "unset" {
                     throw MCPServerError.operationFailed(
-                        "git_add refused because \(fields[offset]) uses Git content filter '\(value)' while command execution is disabled"
+                        "git_add refused because \(fields[offset]) uses Git content filter '\(value)'; Git tools never run repository content filters"
                     )
                 }
             }
@@ -2410,7 +2401,6 @@ private final class LocalTools {
     }
 
     private func ensureSafeGitPushConfiguration(repo: URL) throws {
-        guard !enableCommands else { return }
         let localConfig = try runGit(
             repo: repo,
             arguments: ["config", "--local", "--includes", "--list"],
@@ -2425,14 +2415,14 @@ private final class LocalTools {
             let key = line.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).first?.lowercased() ?? ""
             if key.hasPrefix("credential.") && key.hasSuffix(".helper") {
                 throw MCPServerError.operationFailed(
-                    "git_push refused a repository-local credential helper while command execution is disabled"
+                    "git_push refused a repository-local credential helper"
                 )
             }
             if key.hasPrefix("http."), unsafeHTTPFileSettingSuffixes.contains(where: {
                 key == "http.\($0)" || key.hasSuffix(".\($0)")
             }) {
                 throw MCPServerError.operationFailed(
-                    "git_push refused repository-controlled HTTP file setting '\(key)' while command execution is disabled"
+                    "git_push refused repository-controlled HTTP file setting '\(key)'"
                 )
             }
         }

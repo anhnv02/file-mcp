@@ -4,6 +4,8 @@ All notable changes will be documented in this file from the first public releas
 
 ## Unreleased
 
+- Security (macOS): Git tools now always run in Git safe mode. Enabling shell commands no longer lets `git_commit`, `git_add`, `git_diff`, `git_status`, `git_init` or `git_push` run repository hooks, content filters, external diff/textconv, signing programs, templates, repository config includes or credential helpers. Use `run_command` explicitly for workflows that need hooks or signing in trusted repositories.
+
 - Added bounded parallel command execution on macOS and Windows, scoped mutation reservations, independent cancellation and separate completed-session retention.
 
 - Added a compact macOS workspace overview, top navigation and a persistent light/dark appearance toggle.

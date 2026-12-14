@@ -2061,6 +2061,57 @@ if [ -e "$HOOK_MARKER" ]; then
     exit 1
 fi
 
+# Git tools must stay in safe mode even when shell commands are enabled (BASE_URL server).
+FULL_HOOK_REPO="$SERVER_ROOT/full-hook-repo"
+mkdir -p "$FULL_HOOK_REPO"
+git -C "$FULL_HOOK_REPO" init -q -b main
+printf 'one\n' > "$FULL_HOOK_REPO/hook.txt"
+git -C "$FULL_HOOK_REPO" add hook.txt
+git -C "$FULL_HOOK_REPO" -c user.name=test -c user.email=test@example.com commit -qm initial
+printf 'two\n' >> "$FULL_HOOK_REPO/hook.txt"
+git -C "$FULL_HOOK_REPO" add hook.txt
+FULL_HOOK_MARKER="$TMP_DIR/full-pre-commit-ran"
+cat > "$FULL_HOOK_REPO/.git/hooks/pre-commit" <<EOF
+#!/bin/sh
+printf hook > '$FULL_HOOK_MARKER'
+EOF
+chmod +x "$FULL_HOOK_REPO/.git/hooks/pre-commit"
+FULL_COMMIT="$(curl -fsS -X POST "$BASE_URL" \
+    -H 'Content-Type: application/json' \
+    -d '{"jsonrpc":"2.0","id":490,"method":"tools/call","params":{"name":"git_commit","arguments":{"repo_path":"full-hook-repo","message":"full commit"}}}')"
+printf '%s' "$FULL_COMMIT" | plutil -extract result.isError raw -expect bool -o - - | grep -qx 'false'
+if [ -e "$FULL_HOOK_MARKER" ]; then
+    echo "git_commit executed a repository hook while command execution was enabled" >&2
+    exit 1
+fi
+
+FULL_FILTER_REPO="$SERVER_ROOT/full-filter-repo"
+mkdir -p "$FULL_FILTER_REPO"
+git -C "$FULL_FILTER_REPO" init -q -b main
+FULL_FILTER_MARKER="$TMP_DIR/full-filter-ran"
+FULL_FILTER_SCRIPT="$TMP_DIR/full-filter-command.sh"
+cat > "$FULL_FILTER_SCRIPT" <<EOF
+#!/bin/sh
+cat
+printf filter > '$FULL_FILTER_MARKER'
+EOF
+chmod +x "$FULL_FILTER_SCRIPT"
+git -C "$FULL_FILTER_REPO" config filter.audit.clean "$FULL_FILTER_SCRIPT"
+git -C "$FULL_FILTER_REPO" config filter.audit.smudge cat
+printf '*.txt filter=audit\n' > "$FULL_FILTER_REPO/.gitattributes"
+printf 'filtered\n' > "$FULL_FILTER_REPO/filtered.txt"
+FULL_ADD_FILTER="$(curl -fsS -X POST "$BASE_URL" \
+    -H 'Content-Type: application/json' \
+    -d '{"jsonrpc":"2.0","id":491,"method":"tools/call","params":{"name":"git_add","arguments":{"repo_path":"full-filter-repo","paths":"filtered.txt"}}}')"
+printf '%s' "$FULL_ADD_FILTER" | plutil -extract result.isError raw -expect bool -o - - | grep -qx 'true'
+printf '%s' "$FULL_ADD_FILTER" | grep -q 'uses Git content filter'
+if [ -e "$FULL_FILTER_MARKER" ]; then
+    echo "git_add executed a content filter while command execution was enabled" >&2
+    exit 1
+fi
+
+echo "git-safe-mode-with-commands: ok"
+
 SAFE_FILTER_REPO="$SERVER_ROOT/safe-filter-repo"
 mkdir -p "$SAFE_FILTER_REPO"
 git -C "$SAFE_FILTER_REPO" init -q -b main
